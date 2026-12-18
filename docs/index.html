@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SysTrace — System Log & Telemetry Analyzer (C++17)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#0a0e14;color:#d6deeb;padding:24px;line-height:1.55}
+  .wrap{max-width:980px;margin:0 auto}
+  h1{font-size:30px;color:#82aaff} h1 span{color:#c3e88d}
+  .sub{color:#8a97ad;margin:6px 0 18px;font-size:14px}
+  .badges{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+  .badge{border:1px solid #26324a;border-radius:999px;padding:4px 12px;font-size:12px;color:#addb67;background:#0f1622}
+  .card{background:#0f1622;border:1px solid #1d2739;border-radius:12px;padding:18px;margin-bottom:18px}
+  h2{font-size:16px;color:#ffcb6b;margin-bottom:10px}
+  textarea{width:100%;height:150px;background:#0a0e14;color:#d6deeb;border:1px solid #26324a;border-radius:8px;padding:10px;font-family:inherit;font-size:12px}
+  button{background:#82aaff;color:#0a0e14;border:0;border-radius:8px;padding:10px 18px;font-family:inherit;font-weight:700;cursor:pointer;margin:10px 8px 0 0}
+  button.ghost{background:transparent;color:#82aaff;border:1px solid #82aaff}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{text-align:right;padding:6px 8px;border-bottom:1px solid #1d2739}
+  th:first-child,td:first-child{text-align:left}
+  th{color:#8a97ad;font-weight:600}
+  .err{color:#ff5370}.warn{color:#ffcb6b}.ok{color:#c3e88d}
+  .stats{display:flex;gap:22px;flex-wrap:wrap;font-size:14px}
+  .stats b{color:#82aaff;font-size:20px;display:block}
+  a{color:#82aaff}
+  .foot{color:#5f6b80;font-size:12px;margin-top:8px}
+  pre{white-space:pre-wrap;font-size:12.5px;color:#a9b7cc}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>SysTrace <span>//</span> System Log &amp; Telemetry Analyzer</h1>
+  <p class="sub">C++17 CLI that streams log files, indexes errors by component, computes exact p50/p95/p99 latency percentiles and flags rolling-window anomalies. This page runs the same analysis logic in your browser — paste a log or load the sample.</p>
+  <div class="badges">
+    <span class="badge">C++17</span><span class="badge">49/49 unit tests</span>
+    <span class="badge">1M lines in 1.19s (~843k lines/sec)</span><span class="badge">~4.8x faster than naive baseline</span>
+    <span class="badge">29 MB peak RSS</span>
+  </div>
+
+  <div class="card">
+    <h2>Try it live</h2>
+    <p class="sub">Format: <code>ISO8601 LEVEL component latency_ms message</code> — e.g. <code>2026-12-18T00:00:00.021Z INFO network 13.67 request completed</code></p>
+    <textarea id="log" placeholder="Paste log lines here, or click Load sample log..."></textarea>
+    <br>
+    <button onclick="loadSample()">Load sample log (2,000 lines)</button>
+    <button class="ghost" onclick="analyze()">Analyze</button>
+    <div id="out" style="margin-top:16px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Benchmark (measured, synthetic 1M-line log, seed 42)</h2>
+    <table>
+      <tr><th>Implementation</th><th>Median time</th><th>Throughput</th><th>Peak RSS</th></tr>
+      <tr><td>SysTrace (streaming + hash index)</td><td>1.186 s</td><td>~843k lines/s</td><td>29.1 MB</td></tr>
+      <tr><td>Naive (load-all + rescan)</td><td>5.643 s</td><td>~177k lines/s</td><td>111.4 MB</td></tr>
+    </table>
+    <p class="foot">Method, caveats and full results in <a href="https://github.com/Ansh-vibe/systrace-cpp/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>. Data is synthetic; this is not Windows ETW/Event Log tooling.</p>
+  </div>
+
+  <div class="card">
+    <h2>Run the C++ tool</h2>
+    <pre>git clone https://github.com/Ansh-vibe/systrace-cpp
+cd systrace-cpp
+cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+./build/systrace examples/sample.log --json report.json
+./build/systrace_tests   # 49 tests</pre>
+    <p class="foot">Source, tests and design notes: <a href="https://github.com/Ansh-vibe/systrace-cpp">github.com/Ansh-vibe/systrace-cpp</a> · Built by <a href="https://github.com/Ansh-vibe">Ansh Vishwakarma</a></p>
+  </div>
+</div>
+
+<script>
+// Same core logic as the C++ tool: streaming parse, per-component index,
+// nearest-rank percentiles, rolling-window mean+3sigma anomaly detection.
+function percentile(sorted, p){
+  if(!sorted.length) return 0;
+  const rank = Math.ceil(p/100 * sorted.length);
+  return sorted[Math.min(sorted.length, Math.max(1, rank)) - 1];
+}
+function analyze(){
+  const lines = document.getElementById('log').value.split('\n').filter(l => l.trim());
+  if(!lines.length){ document.getElementById('out').innerHTML = '<p class="warn">Load the sample or paste log lines first.</p>'; return; }
+  const comps = {}; const allLat = []; let malformed = 0;
+  const windowArr = []; let anomalies = [];
+  lines.forEach((line, i) => {
+    const m = line.trim().split(/\s+/);
+    const lat = parseFloat(m[3]);
+    if(m.length < 4 || isNaN(lat)){ malformed++; return; }
+    const level = m[1].toUpperCase(), comp = m[2];
+    if(!comps[comp]) comps[comp] = {total:0, errors:0, warnings:0, lat:[]};
+    const c = comps[comp]; c.total++;
+    if(level === 'ERROR' || level === 'FATAL') c.errors++;
+    if(level === 'WARN' || level === 'WARNING') c.warnings++;
+    c.lat.push(lat); allLat.push(lat);
+    // rolling anomaly: window 100, warm-up 20, mean + 3 sigma
+    if(windowArr.length >= 20){
+      const mean = windowArr.reduce((a,b)=>a+b,0)/windowArr.length;
+      const sd = Math.sqrt(windowArr.reduce((a,b)=>a+(b-mean)**2,0)/windowArr.length);
+      if(sd > 0 && lat > mean + 3*sd && anomalies.length < 10)
+        anomalies.push({line:i+1, comp, lat, mean});
+    }
+    windowArr.push(lat); if(windowArr.length > 100) windowArr.shift();
+  });
+  allLat.sort((a,b)=>a-b);
+  const mean = allLat.reduce((a,b)=>a+b,0)/allLat.length;
+  let html = `<div class="stats">
+    <div><b>${lines.length.toLocaleString()}</b>lines</div>
+    <div><b>${Object.keys(comps).length}</b>components</div>
+    <div><b>${malformed}</b>malformed</div>
+    <div><b>${percentile(allLat,50).toFixed(1)} ms</b>p50 latency</div>
+    <div><b>${percentile(allLat,95).toFixed(1)} ms</b>p95 latency</div>
+    <div><b>${percentile(allLat,99).toFixed(1)} ms</b>p99 latency</div>
+    <div><b>${mean.toFixed(1)} ms</b>mean</div></div>`;
+  html += '<table><tr><th>component</th><th>total</th><th>errors</th><th>warnings</th><th>p50 ms</th><th>p95 ms</th><th>p99 ms</th></tr>';
+  Object.entries(comps).sort((a,b)=>b[1].errors-a[1].errors).forEach(([name,c])=>{
+    const s=[...c.lat].sort((a,b)=>a-b);
+    html += `<tr><td>${name}</td><td>${c.total}</td><td class="err">${c.errors}</td><td class="warn">${c.warnings}</td><td>${percentile(s,50).toFixed(1)}</td><td>${percentile(s,95).toFixed(1)}</td><td>${percentile(s,99).toFixed(1)}</td></tr>`;
+  });
+  html += '</table>';
+  if(anomalies.length){
+    html += '<h2 style="margin-top:14px">First latency anomalies (rolling window)</h2><pre>' +
+      anomalies.map(a=>`line ${a.line}  ${a.comp}  ${a.lat.toFixed(1)} ms (window mean ${a.mean.toFixed(1)} ms)`).join('\n') + '</pre>';
+  }
+  document.getElementById('out').innerHTML = html;
+}
+// Seeded sample generator mirroring scripts/generate_log.py distribution
+function loadSample(){
+  let seed = 42;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const comps = ['api','auth','cache','db','network','scheduler','storage','ui'];
+  const out = []; let t = 0;
+  for(let i=0;i<2000;i++){
+    t += Math.floor(rnd()*40);
+    const comp = comps[Math.floor(rnd()*comps.length)];
+    let lat = 2 + Math.pow(rnd(),2.2)*60;
+    if(rnd() < 0.04) lat += 150 + rnd()*700;              // injected spikes
+    const r = rnd();
+    const level = r < 0.023 ? 'ERROR' : r < 0.09 ? 'WARN' : r < 0.25 ? 'DEBUG' : 'INFO';
+    const ts = new Date(Date.UTC(2026,11,18) + t).toISOString();
+    out.push(`${ts} ${level} ${comp} ${lat.toFixed(2)} ${level==='ERROR'?'request failed':level==='WARN'?'slow operation, retrying':'request completed'}`);
+  }
+  document.getElementById('log').value = out.join('\n');
+  analyze();
+}
+loadSample();
+</script>
+</body>
+</html>

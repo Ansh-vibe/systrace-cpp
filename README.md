@@ -1,4 +1,7 @@
-# SysTrace — System Log & Telemetry Analyzer (C++17)
+# SysTrace
+
+**Live demo:** https://ansh-vibe.github.io/systrace-cpp/ — interactive browser version of the analysis logic (sample log, percentiles, anomaly detection). The C++ CLI below is the real tool; benchmark numbers are from the C++ build.
+ — System Log & Telemetry Analyzer (C++17)
 
 A command-line tool that streams large system/application log files, indexes
 errors and warnings by component, computes latency percentiles (p50/p95/p99),
