@@ -1,0 +1,33 @@
+SysTrace — System Log & Telemetry Analyzer
+==========================================
+Total lines:      2000
+Structured lines: 2000
+Generic lines:    0
+Malformed lines:  0
+Components:       8
+Latency anomalies (rolling window): 53
+
+Overall latency (ms): count=2000 min=0.10 mean=32.28 p50=12.64 p95=157.06 p99=575.45 max=864.81
+
+Top components by errors:
+component                total   errors  warnings    p50_ms    p95_ms    p99_ms
+ui                         246        9        13     16.39    219.99    705.70
+auth                       236        8        17     13.79    255.22    652.49
+scheduler                  251        6        11      5.31    133.42    668.62
+api                        250        5        12     18.90    158.41    284.64
+cache                      262        5        11      3.07    100.78    716.80
+network                    258        5        10      8.37     93.62    805.84
+storage                    262        3        17     22.73    157.96    354.39
+db                         235        2        13     19.41     82.75    252.50
+
+First latency anomalies (line, component, latency_ms vs window mean):
+  line 22  cache  165.42 ms (window mean 24.17 ms)  2026-12-18T00:00:00.584Z
+  line 29  api  764.87 ms (window mean 28.08 ms)  2026-12-18T00:00:00.760Z
+  line 98  api  265.69 ms (window mean 24.53 ms)  2026-12-18T00:00:02.412Z
+  line 115  ui  391.31 ms (window mean 26.99 ms)  2026-12-18T00:00:02.827Z
+  line 156  storage  215.49 ms (window mean 23.03 ms)  2026-12-18T00:00:03.864Z
+  line 162  ui  281.69 ms (window mean 24.81 ms)  2026-12-18T00:00:04.005Z
+  line 179  ui  413.22 ms (window mean 26.93 ms)  2026-12-18T00:00:04.384Z
+  line 188  auth  341.22 ms (window mean 30.75 ms)  2026-12-18T00:00:04.606Z
+  line 218  scheduler  704.52 ms (window mean 29.10 ms)  2026-12-18T00:00:05.357Z
+  line 222  network  844.84 ms (window mean 35.75 ms)  2026-12-18T00:00:05.486Z

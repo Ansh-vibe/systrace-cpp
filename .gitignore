@@ -1,0 +1,6 @@
+build/
+*.log
+!examples/sample.log
+systrace
+systrace_naive
+systrace_tests
